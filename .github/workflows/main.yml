@@ -112,12 +112,13 @@ jobs:
           KVERSION="${VERSION}.${PATCHLEVEL}.${SUBLEVEL}${LOCALVERSION}"
           
           KSUVAR=$(basename "$(git -C "$(dirname "$(realpath "${RDIR}/drivers/kernelsu")")" config --get remote.origin.url)" | sed 's/\.git$//')
-          KSUVER="($(sed -n 's/.*-DKSU_VERSION=//p' "${RDIR}/drivers/kernelsu/Makefile" | tr -d '\r ' | xargs))"
+          KSUVER="$(sed -n 's/.*-DKSU_VERSION=//p' "${RDIR}/drivers/kernelsu/Makefile" | tr -d '\r ' | xargs)"
+          SUSFSVER=$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"/\1/p' include/linux/susfs.h)
           
           IMGDIR="${RDIR}/out/arch/arm64/boot"
           IMGFILE="${IMGDIR}/Image"
           AK3_DIR="${IMGDIR}/AnyKernel3"
-          AK3_NAME="AnyKernel3-${KVERSION}-${KSUVAR}${KSUVER}"
+          AK3_NAME="AK3-${KVERSION}-${KSUVAR}_${KSUVER}-SusFS_${SUSFSVER}"
           AK3_FILE="${AK3_DIR}/${AK3_NAME}.zip"
 
           git clone --depth=1 https://github.com/N4hom-37/AnyKernel3.git "${AK3_DIR}"
@@ -130,6 +131,7 @@ jobs:
           echo "AK3_FILE=${AK3_FILE}" >> $GITHUB_ENV
           echo "KSUVAR=${KSUVAR}" >> $GITHUB_ENV
           echo "KSUVER=${KSUVER}" >> $GITHUB_ENV
+          echo "SUSFSVER=${SUSFSVER}" >> $GITHUB_ENV
 
       - name: Upload Artifact
         if: github.event.inputs.publish_release != 'true'
@@ -141,7 +143,7 @@ jobs:
             ${{ env.AK3_DIR }}/**
             !${{ env.AK3_DIR }}/**/.*
             !${{ env.AK3_DIR }}/**/.*/**
-            !${{ env.AK3_DIR }}/AnyKernel3*.zip
+            !${{ env.AK3_DIR }}/AK3*.zip
           compression-level: 9
 
       - name: Publish to GitHub Release
@@ -183,6 +185,7 @@ jobs:
               ". 📦 Version: ${KVERSION}" \
               ". 🌿 Branch: ${GITHUB_REF_NAME:-${{ github.run_number }}}" \
               ". ☯️ Ksu: ${KSUVAR} ${KSUVER}" \
+              ".  ඞ SusFS: ${SUSFSVER}" \
               ". 👤 Author: ${KBUILD_BUILD_USER}" \
               ". 🕒 Build time: ${BUILDTIME}" \
               ". 🔧 Toolchain: Neutron clang" \
