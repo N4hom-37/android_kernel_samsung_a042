@@ -42,6 +42,7 @@ struct f_hidg {
 	unsigned char			bInterfaceProtocol;
 	unsigned char			protocol;
 	unsigned char			idle;
+	unsigned char			interval;
 	unsigned short			report_desc_length;
 	char				*report_desc;
 	unsigned short			report_length;
@@ -72,7 +73,7 @@ struct f_hidg {
 	struct usb_request		*req;
 
 	struct device			dev;
-	struct cdev			cdev;
+	struct cdev			*cdev;
 	struct usb_function		func;
 
 	struct usb_ep			*in_ep;
@@ -560,8 +561,9 @@ static int f_hidg_release(struct inode *inode, struct file *fd)
 
 static int f_hidg_open(struct inode *inode, struct file *fd)
 {
+	struct kobject *parent = inode->i_cdev->kobj.parent;
 	struct f_hidg *hidg =
-		container_of(inode->i_cdev, struct f_hidg, cdev);
+		container_of(parent, struct f_hidg, dev.kobj);
 
 	fd->private_data = hidg;
 
@@ -969,6 +971,20 @@ static int hidg_bind(struct usb_configuration *c, struct usb_function *f)
 	hidg_hs_out_ep_desc.wMaxPacketSize = cpu_to_le16(hidg->report_length);
 	hidg_fs_out_ep_desc.wMaxPacketSize = cpu_to_le16(hidg->report_length);
 	/*
+	 * The endpoint descriptors are shared by every f_hid instance, so they
+	 * are written on every bind, never only when asked: a value from an
+	 * earlier bind would otherwise stick to the next function. The value is
+	 * the raw bInterval: at high and super speed the period is 2^(interval-1)
+	 * microframes (125 us each), so 1 polls every 125 us; at full speed it
+	 * is milliseconds. Zero is the driver's own default.
+	 */
+	hidg_ss_in_ep_desc.bInterval = hidg->interval ?: 4;
+	hidg_hs_in_ep_desc.bInterval = hidg->interval ?: 4;
+	hidg_fs_in_ep_desc.bInterval = hidg->interval ?: 10;
+	hidg_ss_out_ep_desc.bInterval = hidg->interval ?: 4;
+	hidg_hs_out_ep_desc.bInterval = hidg->interval ?: 4;
+	hidg_fs_out_ep_desc.bInterval = hidg->interval ?: 10;
+	/*
 	 * We can use hidg_desc struct here but we should not relay
 	 * that its content won't change after returning from this function.
 	 */
@@ -1002,17 +1018,18 @@ static int hidg_bind(struct usb_configuration *c, struct usb_function *f)
 	if (status)
 		goto fail;
 
-	spin_lock_init(&hidg->write_spinlock);
 	hidg->write_pending = 1;
 	hidg->req = NULL;
-	spin_lock_init(&hidg->read_spinlock);
-	init_waitqueue_head(&hidg->write_queue);
-	init_waitqueue_head(&hidg->read_queue);
-	INIT_LIST_HEAD(&hidg->completed_out_req);
 
 	/* create char device */
-	cdev_init(&hidg->cdev, &f_hidg_fops);
-	status = cdev_device_add(&hidg->cdev, &hidg->dev);
+	hidg->cdev = cdev_alloc();
+	if (!hidg->cdev) {
+		status = -ENOMEM;
+		goto fail_free_descs;
+	}
+	hidg->cdev->ops = &f_hidg_fops;
+
+	status = cdev_device_add(hidg->cdev, &hidg->dev);
 	if (status)
 		goto fail_free_descs;
 
@@ -1105,6 +1122,7 @@ F_HID_OPT(subclass, 8, 255);
 F_HID_OPT(protocol, 8, 255);
 F_HID_OPT(no_out_endpoint, 8, 1);
 F_HID_OPT(report_length, 16, 65535);
+F_HID_OPT(interval, 8, 255);
 
 static ssize_t f_hid_opts_report_desc_show(struct config_item *item, char *page)
 {
@@ -1165,6 +1183,7 @@ static struct configfs_attribute *hid_attrs[] = {
 	&f_hid_opts_attr_protocol,
 	&f_hid_opts_attr_no_out_endpoint,
 	&f_hid_opts_attr_report_length,
+	&f_hid_opts_attr_interval,
 	&f_hid_opts_attr_report_desc,
 	&f_hid_opts_attr_dev,
 	NULL,
@@ -1257,23 +1276,10 @@ static void hidg_unbind(struct usb_configuration *c, struct usb_function *f)
 {
 	struct f_hidg *hidg = func_to_hidg(f);
 
-	cdev_device_del(&hidg->cdev, &hidg->dev);
+	cdev_device_del(hidg->cdev, &hidg->dev);
 
 	usb_free_all_descriptors(f);
 }
-
-static struct hidg_func_descriptor hid_data = {
-	.subclass = 0,      /* No subclass */
-	.protocol = 0,      /* Mouse Protocol */
-	.report_length = 4,
-	.report_desc_length = 7,
-	.report_desc = {
-		0x05, 0x01, /* USAGE_PAGE (Generic Desktop)     */
-		0x09, 0x00, /* USAGE (None)             */
-		0xa1, 0x01, /* COLLECTION (Application)     */
-		0xc0        /* END_COLLECTION           */
-	}
-};
 
 static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
 {
@@ -1291,6 +1297,12 @@ static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
 	mutex_lock(&opts->lock);
 	++opts->refcnt;
 
+	spin_lock_init(&hidg->write_spinlock);
+	spin_lock_init(&hidg->read_spinlock);
+	init_waitqueue_head(&hidg->write_queue);
+	init_waitqueue_head(&hidg->read_queue);
+	INIT_LIST_HEAD(&hidg->completed_out_req);
+
 	device_initialize(&hidg->dev);
 	hidg->dev.release = hidg_release;
 	hidg->dev.class = hidg_class;
@@ -1304,6 +1316,7 @@ static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
 
 	hidg->bInterfaceSubClass = opts->subclass;
 	hidg->bInterfaceProtocol = opts->protocol;
+	hidg->interval = opts->interval;
 	hidg->report_length = opts->report_length;
 	hidg->report_desc_length = opts->report_desc_length;
 	if (opts->report_desc) {
@@ -1318,21 +1331,6 @@ static struct usb_function *hidg_alloc(struct usb_function_instance *fi)
 		}
 	}
 	hidg->use_out_ep = !opts->no_out_endpoint;
-
-	/* HACK, replace content, duplicate code from above */
-	hidg->bInterfaceSubClass = hid_data.subclass;
-	hidg->bInterfaceProtocol = hid_data.protocol;
-	hidg->report_length = hid_data.report_length;
-	hidg->report_desc_length = hid_data.report_desc_length;
-	hidg->report_desc = kmemdup(hid_data.report_desc,
-			hid_data.report_desc_length,
-			GFP_KERNEL);
-	if (!hidg->report_desc) {
-		kfree(hidg);
-		mutex_unlock(&opts->lock);
-		return ERR_PTR(-ENOMEM);
-	}
-
 
 	mutex_unlock(&opts->lock);
 

@@ -689,11 +689,6 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 	static DEFINE_RATELIMIT_STATE(ratelimit1, 1 * HZ, 2);
 	static DEFINE_RATELIMIT_STATE(ratelimit2, 1 * HZ, 2);
 
-	if (!skb)
-		return -EINVAL;
-
-	pinfo = skb_shinfo(skb);
-
 	spin_lock_irqsave(&dev->lock, flags);
 	if (dev->port_usb) {
 		in = dev->port_usb->in_ep;
@@ -736,7 +731,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 		skb = dev->wrap(dev->port_usb, skb);
 	spin_unlock_irqrestore(&dev->lock, flags);
 	if (!skb) {
-		if (!dev->port_usb->supports_multi_frame)
+		if (!dev->port_usb || !dev->port_usb->supports_multi_frame)
 			dev->net->stats.tx_dropped++;
 		return NETDEV_TX_OK;
 	}
@@ -812,6 +807,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
 		memcpy(req->buf + req->length, dev->port_usb->header,
 						dev->header_len);
 		req->length += dev->header_len;
+		pinfo = skb_shinfo(skb);
 		if (net->features & NETIF_F_GSO)
 			frag_cnt = pinfo->nr_frags;
 		if (frag_cnt == 0) {

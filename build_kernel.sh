@@ -63,7 +63,7 @@ build_kernel() {
   local start_time
   start_time=$(date +%s)
 
-  make ${ARGS} a04e_defconfig custom.config droidspaces.config
+  make ${ARGS} a04e_defconfig custom.config droidspaces.config usbarsenal.config
   make ${ARGS}
 
   local elapsed_time

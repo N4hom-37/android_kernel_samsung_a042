@@ -1,4 +1,4 @@
-name: Kernel Builder v4
+name: Kernel Builder v4-dev
 
 on:
   workflow_dispatch:
@@ -98,7 +98,7 @@ jobs:
           export ARGS="-C ${RDIR} O=${RDIR}/out -j$(nproc) ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi- LLVM=1 LLVM_IAS=1 KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y"
           
           start_time=$(date +%s)
-          make ${ARGS} a04e_defconfig custom.config droidspaces.config
+          make ${ARGS} a04e_defconfig custom.config droidspaces.config usbarsenal.config
           make ${ARGS} || exit 1
           elapsed_time=$(d=$(( $(date +%s) - start_time )); printf "%02d:%02d:%02d" $((d/3600)) $((d%3600/60)) $((d%60)))
           echo "BUILDTIME=${elapsed_time}" >> $GITHUB_ENV
